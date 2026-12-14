@@ -3997,10 +3997,6 @@ button.mini-calendar-day--selected:hover {
 }
 
 .week-allday-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  padding: 0.2rem 0.25rem;
   border-right: 1px solid #2a2a2a;
 }
 
@@ -4164,9 +4160,25 @@ button.mini-calendar-day--selected:hover {
 .week-event--allday {
   position: static;
   border-left: none;
+  margin: 0.1rem 0.25rem;
   padding: 0.12rem 0.45rem;
   font-size: 0.7rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   box-shadow: none;
+}
+
+/* Bar runs on past the visible days: square that edge, as if cut off. */
+.week-event--cont-start {
+  margin-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.week-event--cont-end {
+  margin-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .week-event-title {

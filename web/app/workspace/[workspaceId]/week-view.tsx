@@ -263,6 +263,37 @@ export function WeekView({
   const rangeStart = days[0];
   const rangeEnd = new Date(days[days.length - 1].getTime() + DAY_MS);
 
+  // All-day events as continuous bars: clip each to the visible days, then
+  // stack them into the first lane free over their whole span.
+  const allDayBars = useMemo(() => {
+    // round() absorbs the hour a DST change adds to or drops from a day.
+    const dayIndex = (date: Date) => Math.round((date.getTime() - days[0].getTime()) / DAY_MS);
+    const bars = visibleEvents
+      .filter((event) => event.allDay)
+      .map((event) => {
+        const first = dayIndex(event.start);
+        // end is exclusive (midnight after the last day); keep at least one day.
+        const last = Math.max(dayIndex(event.end), first + 1);
+        return {
+          event,
+          from: Math.max(first, 0),
+          to: Math.min(last, days.length),
+          clippedStart: first < 0,
+          clippedEnd: last > days.length,
+          lane: 0,
+        };
+      })
+      .filter((bar) => bar.from < bar.to)
+      .sort((a, b) => a.from - b.from || b.to - b.from - (a.to - a.from));
+    const laneEnds: number[] = [];
+    for (const bar of bars) {
+      const lane = laneEnds.findIndex((end) => end <= bar.from);
+      bar.lane = lane === -1 ? laneEnds.length : lane;
+      laneEnds[bar.lane] = bar.to;
+    }
+    return { bars, lanes: Math.max(laneEnds.length, 1) };
+  }, [visibleEvents, days]);
+
   // Tell the parent which span is on screen so it can load matching events.
   useEffect(() => {
     onVisibleRangeChange?.(rangeStart, rangeEnd);
@@ -490,33 +521,41 @@ export function WeekView({
               })}
             </div>
 
-            <div className="week-columns week-allday">
-              <div className="week-gutter-cell week-allday-label">all-day</div>
-              {days.map((day) => {
-                const dayAllDay = visibleEvents.filter(
-                  (event) => event.allDay && isSameDay(event.start, day),
-                );
-                return (
-                  <div className="week-allday-cell" key={day.toISOString()}>
-                    {dayAllDay.map((event) => (
-                      <div
-                        className="week-event week-event--allday"
-                        key={`${event.id}-${event.start.getTime()}`}
-                        style={{
-                          background: hexToRgba(event.color, 0.32),
-                          borderLeft: `3px solid ${event.color}`,
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEventClick?.(event, e.currentTarget.getBoundingClientRect());
-                        }}
-                      >
-                        {event.title}
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
+            <div
+              className="week-columns week-allday"
+              style={{ gridTemplateRows: `repeat(${allDayBars.lanes}, auto)` }}
+            >
+              <div
+                className="week-gutter-cell week-allday-label"
+                style={{ gridColumn: 1, gridRow: `1 / span ${allDayBars.lanes}` }}
+              >
+                all-day
+              </div>
+              {days.map((day, i) => (
+                <div
+                  className="week-allday-cell"
+                  key={day.toISOString()}
+                  style={{ gridColumn: i + 2, gridRow: `1 / span ${allDayBars.lanes}` }}
+                />
+              ))}
+              {allDayBars.bars.map(({ event, from, to, lane, clippedStart, clippedEnd }) => (
+                <div
+                  className={`week-event week-event--allday${clippedStart ? " week-event--cont-start" : ""}${clippedEnd ? " week-event--cont-end" : ""}`}
+                  key={`${event.id}-${event.start.getTime()}`}
+                  style={{
+                    gridColumn: `${from + 2} / ${to + 2}`,
+                    gridRow: lane + 1,
+                    background: hexToRgba(event.color, 0.32),
+                    borderLeft: clippedStart ? "none" : `3px solid ${event.color}`,
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEventClick?.(event, e.currentTarget.getBoundingClientRect());
+                  }}
+                >
+                  {event.title}
+                </div>
+              ))}
             </div>
           </div>
 

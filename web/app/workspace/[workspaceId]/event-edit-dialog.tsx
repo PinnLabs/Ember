@@ -43,7 +43,10 @@ export function EventEditDialog({ event, saving, onClose, onSave }: EventEditDia
   const [title, setTitle] = useState(event.title);
   const [startDate, setStartDate] = useState(dateValue(event.start));
   const [startTime, setStartTime] = useState(timeValue(event.start));
-  const [endDate, setEndDate] = useState(dateValue(event.end));
+  // All-day end is exclusive (midnight after the last day); show the last day.
+  const [endDate, setEndDate] = useState(
+    dateValue(event.allDay ? new Date(event.end.getTime() - 24 * 60 * 60 * 1000) : event.end),
+  );
   const [endTime, setEndTime] = useState(timeValue(event.end));
   const [color, setColor] = useState<string | null>(event.colorOverride ?? null);
   const [scope, setScope] = useState<EventUpdateScope>("this_only");
