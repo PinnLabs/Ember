@@ -86,6 +86,26 @@ async def test_mcp_board_task_lifecycle_and_revocation(client: AsyncClient) -> N
         **identifiers, "task_id": task_id, "description": "Electricity",
     })
     assert updated["description"] == "Electricity"
+    checklist_item = await _tool(client, token, "add_checklist_item", {
+        **identifiers, "task_id": task_id, "text": "Call provider",
+    })
+    item_id = checklist_item["item"]["id"]
+    renamed_item = await _tool(client, token, "edit_checklist_item", {
+        **identifiers, "task_id": task_id, "item_id": item_id, "text": "Call electricity provider",
+    })
+    assert renamed_item["item"]["text"] == "Call electricity provider"
+    checked_item = await _tool(client, token, "toggle_checklist_item", {
+        **identifiers, "task_id": task_id, "item_id": item_id, "done": True,
+    })
+    assert checked_item["item"]["done"] is True
+    unchecked_item = await _tool(client, token, "toggle_checklist_item", {
+        **identifiers, "task_id": task_id, "item_id": item_id, "done": False,
+    })
+    assert unchecked_item["item"]["done"] is False
+    removed_item = await _tool(client, token, "remove_checklist_item", {
+        **identifiers, "task_id": task_id, "item_id": item_id,
+    })
+    assert removed_item["item"] is None
     moved = await _tool(client, token, "move_task", {
         **identifiers, "task_id": task_id, "column_id": doing["id"], "position": 0,
     })

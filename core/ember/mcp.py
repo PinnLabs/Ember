@@ -1,4 +1,4 @@
-"""Stateless MCP endpoint for workspace board tasks (JSON-RPC over HTTP or stdio)."""
+"""Stateless MCP endpoint for workspace boards and calendars (JSON-RPC over HTTP or stdio)."""
 
 import asyncio
 import json
@@ -88,6 +88,10 @@ class UpdateTaskArgs(TaskArgs):
     due_date: str | None = None
     urgent: bool | None = None
     important: bool | None = None
+    recurrence: str | None = Field(default=None, pattern="^(none|daily)$")
+    labels: list[str] | None = Field(default=None, max_length=30)
+    assignees: list[str] | None = Field(default=None, max_length=30)
+    checklist: list[dict[str, Any]] | None = Field(default=None, max_length=100)
 
     @field_validator("due_date")
     @classmethod
@@ -108,6 +112,22 @@ class CompleteTaskArgs(TaskArgs):
 
 class AddTaskArgs(TaskArgs):
     column_id: uuid.UUID
+
+
+class ChecklistItemArgs(TaskArgs):
+    item_id: str = Field(min_length=1, max_length=100)
+
+
+class AddChecklistItemArgs(TaskArgs):
+    text: str = Field(min_length=1, max_length=500)
+
+
+class EditChecklistItemArgs(ChecklistItemArgs):
+    text: str = Field(min_length=1, max_length=500)
+
+
+class ToggleChecklistItemArgs(ChecklistItemArgs):
+    done: bool
 
 
 class CalendarArgs(WorkspaceArgs):
@@ -190,6 +210,10 @@ TOOL_MODELS: dict[str, type[BaseModel] | None] = {
     "add_task_to_board": AddTaskArgs,
     "remove_task_from_board": TaskArgs,
     "delete_task": TaskArgs,
+    "add_checklist_item": AddChecklistItemArgs,
+    "edit_checklist_item": EditChecklistItemArgs,
+    "toggle_checklist_item": ToggleChecklistItemArgs,
+    "remove_checklist_item": ChecklistItemArgs,
     "list_calendars": CalendarArgs,
     "create_calendar": CreateCalendarArgs,
     "list_events": ListEventsArgs,
@@ -205,12 +229,16 @@ DESCRIPTIONS = {
     "list_tasks": "List board tasks, optionally filtering by column or completion. Returns a page of results.",
     "get_task": "Read one board task including its description and properties.",
     "create_task": "Create a task in a board column.",
-    "update_task": "Edit task title, description, due date, or priority flags. Omitted fields stay unchanged.",
+    "update_task": "Edit task title, description, due date, priority, recurrence, labels, assignees, or the whole checklist. Omitted fields stay unchanged. Checklist entries use {id, text, done}.",
     "move_task": "Move a task into a board column at a position. This changes its status.",
     "complete_task": "Mark a task completed or reopen it.",
     "add_task_to_board": "Add an existing workspace task to a board column.",
     "remove_task_from_board": "Remove a task from a board while retaining the underlying entity.",
     "delete_task": "Permanently delete a task entity from its workspace.",
+    "add_checklist_item": "Add an item to a task checklist. The item starts unchecked.",
+    "edit_checklist_item": "Change checklist item text while keeping its checked state.",
+    "toggle_checklist_item": "Check or uncheck one checklist item.",
+    "remove_checklist_item": "Remove one item from a task checklist.",
     "list_calendars": "List calendars in a workspace.",
     "create_calendar": "Create a calendar in a workspace.",
     "list_events": "List calendar events overlapping a date-time window. End is exclusive.",
@@ -383,7 +411,7 @@ async def call_tool(name: str, arguments: dict, user: User, db: AsyncSession | N
             if name == "update_task":
                 changes = args.model_dump(exclude_unset=True)
                 props = dict(entity.properties)
-                for field in ("due_date", "urgent", "important"):
+                for field in ("due_date", "urgent", "important", "recurrence", "labels", "assignees", "checklist"):
                     if field in changes:
                         props[field] = changes[field]
                 entity_changes = {}
@@ -391,11 +419,39 @@ async def call_tool(name: str, arguments: dict, user: User, db: AsyncSession | N
                     entity_changes["title"] = changes["title"]
                 if "description" in changes:
                     entity_changes["content"] = changes["description"]
-                if any(field in changes for field in ("due_date", "urgent", "important")):
+                if any(field in changes for field in ("due_date", "urgent", "important", "recurrence", "labels", "assignees", "checklist")):
                     entity_changes["properties"] = props
                 entity = await update_entity(
                     db, entity, EntityUpdateRequest.model_validate(entity_changes))
                 return _task(card, entity)
+            if name in {"add_checklist_item", "edit_checklist_item", "toggle_checklist_item", "remove_checklist_item"}:
+                raw = entity.properties.get("checklist", [])
+                checklist = [
+                    {"id": item["id"], "text": item["text"], "done": item.get("done") is True}
+                    for item in raw
+                    if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("text"), str)
+                ] if isinstance(raw, list) else []
+                if name == "add_checklist_item":
+                    item_id = str(uuid.uuid4())
+                    checklist.append({"id": item_id, "text": args.text.strip(), "done": False})
+                else:
+                    item_id = args.item_id
+                    found = False
+                    for item in checklist:
+                        if item["id"] == item_id:
+                            found = True
+                            if name == "edit_checklist_item":
+                                item["text"] = args.text.strip()
+                            elif name == "toggle_checklist_item":
+                                item["done"] = args.done
+                    if not found:
+                        raise ToolError("Checklist item not found on this task.")
+                    if name == "remove_checklist_item":
+                        checklist = [item for item in checklist if item["id"] != item_id]
+                entity = await update_entity(db, entity, EntityUpdateRequest(
+                    properties={**entity.properties, "checklist": checklist}))
+                return {"task_id": str(entity.id), "checklist": checklist,
+                        "item": next((item for item in checklist if item["id"] == item_id), None)}
             if name == "move_task":
                 column = await get_board_column(db, board.id, args.column_id)
                 if column is None:

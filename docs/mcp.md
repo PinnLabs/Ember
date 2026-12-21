@@ -11,7 +11,7 @@ O Ember expõe as tarefas dos quadros em `/api/mcp` pelo transporte HTTP do MCP 
 
 No ChatGPT, adicione um servidor MCP personalizado com URL `https://SEU_EMBER/api/mcp` e escolha OAuth. O Ember publica descoberta OAuth, registro dinâmico de cliente e PKCE S256. O ChatGPT abrirá a página de autorização do Ember; entre com sua conta e confirme a conexão. O cliente receberá tokens de acesso de 15 minutos e tokens de renovação de 30 dias. A [documentação do ChatGPT](https://developers.openai.com/api/docs/guides/custom-mcp-server) descreve a configuração da conexão.
 
-Outros clientes MCP que suportam OAuth podem usar a mesma URL. No fluxo de autorização, o escopo `boards:read` permite consultas e `boards:write` permite alterações. A página de autorização mostra o nome do cliente e o domínio de retorno antes de pedir a senha.
+Outros clientes MCP que suportam OAuth podem usar a mesma URL. Os escopos `boards:read` e `boards:write` autorizam consultas e alterações nos quadros; `calendar:read` e `calendar:write` autorizam consultas e alterações no calendário. Se o cliente já estava conectado antes de o Ember oferecer as ferramentas de calendário, atualize ou recrie a conexão para que ele busque os escopos atuais e autorize novamente. A página do Ember mostra o nome do cliente e o domínio de retorno antes de pedir a senha.
 
 ## Token pessoal para clientes com Bearer manual
 
@@ -63,7 +63,7 @@ O processo stdio precisa alcançar o mesmo banco de dados do Ember. A configura�
 
 ## Ferramentas
 
-Comece com `list_workspaces`, depois `list_boards` e `list_calendars` para descobrir os IDs de workspace, quadro, coluna e calendário. Use `list_tasks` e `list_events` para consultar os dados; `list_events` recebe uma janela `[start, end)` com timestamps que incluem fuso horário. `create_task`, `update_task`, `move_task` e `complete_task` alteram cartões. `create_event` aceita recorrência e convidados. `update_event` altera horário, título ou cor e permite escolher o alcance de uma alteração em série. `delete_event` exclui evento ou ocorrências da série.
+Comece com `list_workspaces`, depois `list_boards` e `list_calendars` para descobrir os IDs de workspace, quadro, coluna e calendário. Use `list_tasks` e `list_events` para consultar os dados; `list_events` recebe uma janela `[start, end)` com timestamps que incluem fuso horário. `create_task`, `update_task`, `move_task` e `complete_task` alteram cartões. `update_task` aceita título, descrição, vencimento, prioridades, recorrência diária, labels, responsáveis e a lista completa do checklist. Itens do checklist usam `{ "id": "…", "text": "…", "done": false }`; use `add_checklist_item`, `edit_checklist_item`, `toggle_checklist_item` e `remove_checklist_item` para alterá-los individualmente. `create_event` aceita recorrência e convidados. `update_event` altera horário, título ou cor e permite escolher o alcance de uma alteração em série. `delete_event` exclui evento ou ocorrências da série.
 
 `move_task` muda a coluna e a propriedade `status`. `complete_task` grava as propriedades `completed`, `completed_at`, `closed` e `closed_at` usadas pela interface. Tarefas diárias continuam no quadro e podem ser concluídas novamente no dia seguinte. A data de vencimento é armazenada no cartão; a integração opcional com eventos do calendário, feita hoje pela interface web, não é acionada por esta ferramenta.
 
