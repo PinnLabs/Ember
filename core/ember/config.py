@@ -15,6 +15,8 @@ env = venvalid(
         "DATABASE_ECHO": bool_(default=False),
         "JWT_SECRET_KEY": str_(),
         "JWT_ACCESS_TOKEN_TTL_MINUTES": int_(default=15),
+        # Public HTTPS URL of this MCP endpoint, including /api/mcp. Required for OAuth discovery.
+        "MCP_PUBLIC_URL": str_(default=""),
         "REFRESH_TOKEN_TTL_DAYS": int_(default=30),
         "INVITE_CODE_TTL_DAYS": int_(default=7),
         # Allows the initial account bootstrap, then can be turned off to close

@@ -13,6 +13,8 @@ from ember.models.knowledge import (
 )
 from ember.models.mail_account import MailAccount, MailAccountStatus, MailProvider
 from ember.models.mail_domain import MailDomain, MailDomainStatus
+from ember.models.mcp_token import McpToken
+from ember.models.mcp_oauth import McpOAuthClient, McpOAuthCode, McpOAuthGrant
 from ember.models.refresh_token import RefreshToken
 from ember.models.session import Session
 from ember.models.user import User
@@ -37,6 +39,10 @@ __all__ = [
     "MailDomain",
     "MailDomainStatus",
     "MailProvider",
+    "McpToken",
+    "McpOAuthClient",
+    "McpOAuthCode",
+    "McpOAuthGrant",
     "RefreshToken",
     "Relation",
     "RelationSource",
