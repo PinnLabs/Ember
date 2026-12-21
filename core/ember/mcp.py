@@ -238,8 +238,15 @@ async def call_tool(name: str, arguments: dict, user: User, db: AsyncSession | N
                 for field in ("due_date", "urgent", "important"):
                     if field in changes:
                         props[field] = changes[field]
-                entity = await update_entity(db, entity, EntityUpdateRequest(
-                    title=changes.get("title"), content=changes.get("description"), properties=props))
+                entity_changes = {}
+                if "title" in changes:
+                    entity_changes["title"] = changes["title"]
+                if "description" in changes:
+                    entity_changes["content"] = changes["description"]
+                if any(field in changes for field in ("due_date", "urgent", "important")):
+                    entity_changes["properties"] = props
+                entity = await update_entity(
+                    db, entity, EntityUpdateRequest.model_validate(entity_changes))
                 return _task(card, entity)
             if name == "move_task":
                 column = await get_board_column(db, board.id, args.column_id)
