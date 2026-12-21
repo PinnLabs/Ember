@@ -291,7 +291,9 @@ async def test_preferences_rejects_token_from_revoked_session(client: AsyncClien
 async def test_preferences_rejects_token_with_bad_signature(client: AsyncClient) -> None:
     token = await _signup(client)
     workspace_id = await _create_workspace(client, token)
-    tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+    header, payload, signature = token.split(".")
+    replacement = "A" if signature[0] != "A" else "B"
+    tampered = f"{header}.{payload}.{replacement}{signature[1:]}"
 
     response = await client.get(_preferences_url(workspace_id), headers=_auth_header(tampered))
 

@@ -18,6 +18,9 @@ from ember.routers.mail import router as mail_router
 from ember.routers.users import router as users_router
 from ember.routers.workspaces import router as workspaces_router
 from ember.routers.personal import router as personal_router
+from ember.routers.mcp_tokens import router as mcp_tokens_router
+from ember.routers.mcp_oauth import router as mcp_oauth_router
+from ember.mcp import router as mcp_router
 
 if sentry_enabled():
     sentry_sdk.init(
@@ -63,6 +66,9 @@ app.include_router(mail_router)
 app.include_router(users_router)
 app.include_router(workspaces_router)
 app.include_router(personal_router)
+app.include_router(mcp_tokens_router)
+app.include_router(mcp_oauth_router)
+app.include_router(mcp_router)
 
 
 @app.get("/sentry-debug")
