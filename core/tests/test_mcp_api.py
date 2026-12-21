@@ -48,6 +48,33 @@ async def test_mcp_board_task_lifecycle_and_revocation(client: AsyncClient) -> N
     boards = await _tool(client, token, "list_boards", {"workspace_id": workspace_id})
     assert boards[0]["id"] == board_id
 
+    calendar = (await client.post(f"/api/workspaces/{workspace_id}/calendars", headers=auth,
+                                  json={"name": "Personal"})).json()
+    calendars = await _tool(client, token, "list_calendars", {"workspace_id": workspace_id})
+    assert calendars[0]["id"] == calendar["id"]
+    event_args = {
+        "workspace_id": workspace_id, "calendar_id": calendar["id"],
+        "title": "Doctor", "start_at": "2026-12-22T10:00:00-03:00",
+        "end_at": "2026-12-22T11:00:00-03:00", "all_day": False,
+    }
+    event = await _tool(client, token, "create_event", event_args)
+    event_id = event["id"]
+    events = await _tool(client, token, "list_events", {
+        "workspace_id": workspace_id, "start": "2026-12-22T00:00:00-03:00",
+        "end": "2026-12-23T00:00:00-03:00",
+    })
+    assert any(item["id"] == event_id for item in events)
+    updated_event = await _tool(client, token, "update_event", {
+        "workspace_id": workspace_id, "event_id": event_id,
+        "start_at": "2026-12-22T11:00:00-03:00", "end_at": "2026-12-22T12:00:00-03:00",
+        "title": "Doctor appointment",
+    })
+    assert updated_event["title"] == "Doctor appointment"
+    deleted_event = await _tool(client, token, "delete_event", {
+        "workspace_id": workspace_id, "event_id": event_id,
+    })
+    assert deleted_event["deleted"] is True
+
     identifiers = {"workspace_id": workspace_id, "board_id": board_id}
     task = await _tool(client, token, "create_task", {
         **identifiers, "column_id": backlog["id"], "title": "Pay bill", "due_date": "2026-12-21",
@@ -113,7 +140,7 @@ async def test_mcp_oauth_pkce_and_refresh(client: AsyncClient, monkeypatch) -> N
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     params = {"client_id": client_id, "redirect_uri": "https://chatgpt.com/connector/oauth/test",
               "response_type": "code", "code_challenge": challenge, "code_challenge_method": "S256",
-              "resource": "https://test/api/mcp", "scope": "boards:read boards:write", "state": "opaque"}
+              "resource": "https://test/api/mcp", "scope": "boards:read boards:write calendar:read calendar:write", "state": "opaque"}
     authorize = await client.get("/api/oauth/authorize", params=params)
     assert authorize.status_code == 200
     assert "Chat client" in authorize.text

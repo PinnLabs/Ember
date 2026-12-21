@@ -17,9 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ember.db import async_session, get_db
 from ember.config import env
-from ember.models import BoardCard, Entity, EntityType, User
+from ember.models import BoardCard, Entity, EntityType, Event, User
 from ember.routers.mcp_oauth import user_for_oauth_access
 from ember.routers.mcp_tokens import user_for_mcp_token
+from ember.schemas.calendars import CalendarCreateRequest
+from ember.schemas.events import EventCreateRequest, EventResponse, EventUpdateRequest
 from ember.schemas.knowledge import EntityCreateRequest, EntityUpdateRequest
 from ember.services.knowledge import (
     add_entity_to_board, create_entity, delete_entity, get_board, get_board_card,
@@ -27,6 +29,15 @@ from ember.services.knowledge import (
     move_board_card, update_entity,
 )
 from ember.services.workspaces import NotAWorkspaceMemberError, assert_workspace_member, list_my_workspaces
+from ember.services.calendars import create_calendar, get_calendar, list_calendars
+from ember.services.events import (
+    EventOccurrence,
+    create_event,
+    delete_event,
+    get_event_or_none,
+    list_events_in_range,
+    update_event,
+)
 
 router = APIRouter()
 
@@ -99,6 +110,74 @@ class AddTaskArgs(TaskArgs):
     column_id: uuid.UUID
 
 
+class CalendarArgs(WorkspaceArgs):
+    pass
+
+
+class EventArgs(WorkspaceArgs):
+    event_id: uuid.UUID
+
+
+class ListEventsArgs(WorkspaceArgs):
+    start: datetime
+    end: datetime
+
+
+class CreateCalendarArgs(WorkspaceArgs):
+    name: str = Field(min_length=1, max_length=120)
+    color: str | None = None
+
+
+class CreateEventArgs(BaseModel):
+    calendar_id: uuid.UUID
+    title: str = Field(min_length=1, max_length=200)
+    start_at: datetime
+    end_at: datetime
+    workspace_id: uuid.UUID
+    description: str | None = None
+    location: str | None = None
+    all_day: bool = False
+    color: str | None = None
+    attendees: list[str] = Field(default_factory=list)
+    recurrence: dict | None = None
+
+    @field_validator("start_at", "end_at")
+    @classmethod
+    def require_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("event timestamps must include a timezone offset")
+        return value
+
+
+class UpdateEventArgs(EventArgs):
+    start_at: datetime
+    end_at: datetime
+    title: str | None = None
+    color: str | None = None
+    scope: str = Field(default="this_only", pattern="^(this_only|this_and_future|all)$")
+    occurrence_start: datetime | None = None
+
+    @field_validator("start_at", "end_at", "occurrence_start")
+    @classmethod
+    def require_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("event timestamps must include a timezone offset")
+        return value
+
+
+class DeleteEventArgs(WorkspaceArgs):
+    event_id: uuid.UUID
+    mode: str | None = Field(default=None, pattern="^(this_only|this_and_future)$")
+    occurrence_start: datetime | None = None
+
+    @field_validator("occurrence_start")
+    @classmethod
+    def require_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("event timestamps must include a timezone offset")
+        return value
+
+
 TOOL_MODELS: dict[str, type[BaseModel] | None] = {
     "list_workspaces": None,
     "list_boards": WorkspaceArgs,
@@ -111,6 +190,13 @@ TOOL_MODELS: dict[str, type[BaseModel] | None] = {
     "add_task_to_board": AddTaskArgs,
     "remove_task_from_board": TaskArgs,
     "delete_task": TaskArgs,
+    "list_calendars": CalendarArgs,
+    "create_calendar": CreateCalendarArgs,
+    "list_events": ListEventsArgs,
+    "get_event": EventArgs,
+    "create_event": CreateEventArgs,
+    "update_event": UpdateEventArgs,
+    "delete_event": DeleteEventArgs,
 }
 
 DESCRIPTIONS = {
@@ -125,6 +211,13 @@ DESCRIPTIONS = {
     "add_task_to_board": "Add an existing workspace task to a board column.",
     "remove_task_from_board": "Remove a task from a board while retaining the underlying entity.",
     "delete_task": "Permanently delete a task entity from its workspace.",
+    "list_calendars": "List calendars in a workspace.",
+    "create_calendar": "Create a calendar in a workspace.",
+    "list_events": "List calendar events overlapping a date-time window. End is exclusive.",
+    "get_event": "Get an event by ID after confirming it belongs to the workspace.",
+    "create_event": "Create a calendar event, optionally recurring, with attendees. Timestamps must include a timezone.",
+    "update_event": "Edit event time, title, or color. For recurring series, choose this_only, this_and_future, or all.",
+    "delete_event": "Delete an event; recurring events can delete one occurrence, this and future, or the whole series.",
 }
 
 
@@ -140,6 +233,12 @@ def _task(card: BoardCard, entity: Entity) -> dict:
         "properties": entity.properties, "created_at": entity.created_at.isoformat(),
         "updated_at": entity.updated_at.isoformat(),
     }
+
+
+def _event(response: Event | EventOccurrence) -> dict:
+    result = EventResponse.model_validate(response).model_dump(mode="json")
+    result["occurrence_start"] = response.start_at.isoformat() if response.recurrence else None
+    return result
 
 
 async def _board(db, user_id: uuid.UUID, workspace_id: uuid.UUID, board_id: uuid.UUID):
@@ -193,6 +292,55 @@ async def call_tool(name: str, arguments: dict, user: User, db: AsyncSession | N
                 return [{"id": str(board.id), "title": board.title,
                          "columns": [{"id": str(col.id), "title": col.title, "position": col.position}
                                      for col in await list_board_columns(db, board.id)]} for board in boards]
+
+            if name in {"list_calendars", "create_calendar", "list_events", "create_event", "get_event", "update_event", "delete_event"}:
+                try:
+                    await assert_workspace_member(db, args.workspace_id, user.id)
+                except NotAWorkspaceMemberError as exc:
+                    raise ToolError("Workspace not found.") from exc
+                if name == "list_calendars":
+                    return [{"id": str(item.id), "workspace_id": str(item.workspace_id),
+                             "name": item.name, "color": item.color}
+                            for item in await list_calendars(db, args.workspace_id)]
+                if name == "create_calendar":
+                    calendar = await create_calendar(db, args.workspace_id,
+                        CalendarCreateRequest(name=args.name, color=args.color))
+                    return {"id": str(calendar.id), "workspace_id": str(calendar.workspace_id),
+                            "name": calendar.name, "color": calendar.color}
+                if name == "list_events":
+                    if args.end <= args.start:
+                        raise ToolError("end must be after start.")
+                    return [_event(item) for item in await list_events_in_range(
+                        db, args.workspace_id, args.start, args.end)]
+                if name == "create_event":
+                    calendar = await get_calendar(db, args.calendar_id)
+                    if calendar is None or calendar.workspace_id != args.workspace_id:
+                        raise ToolError("Calendar not found in this workspace.")
+                    event_data = EventCreateRequest.model_validate(args.model_dump(exclude={"workspace_id", "calendar_id"}))
+                    event = await create_event(db, calendar.id, event_data)
+                    return _event(event)
+                event = await get_event_or_none(db, args.event_id)
+                if event is None:
+                    raise ToolError("Event not found.")
+                calendar = await get_calendar(db, event.calendar_id)
+                if calendar is None or calendar.workspace_id != args.workspace_id:
+                    raise ToolError("Event not found in this workspace.")
+                if name == "get_event":
+                    return _event(event)
+                if name == "update_event":
+                    update_data = EventUpdateRequest.model_validate(args.model_dump(exclude={"workspace_id", "event_id"}))
+                    updated = await update_event(db, event, update_data)
+                    return _event(updated)
+                if args.mode is None:
+                    await delete_event(db, event)
+                else:
+                    from ember.services.events import DeleteMode, bulk_delete_recurring_event
+                    try:
+                        mode = DeleteMode(args.mode)
+                    except ValueError as exc:
+                        raise ToolError("mode must be this_only or this_and_future.") from exc
+                    await bulk_delete_recurring_event(db, event.id, mode, args.occurrence_start)
+                return {"deleted": True, "event_id": str(args.event_id)}
 
             board = await _board(db, user.id, args.workspace_id, args.board_id)
             if name == "list_tasks":
@@ -290,8 +438,8 @@ async def handle_message(message: Any, user: User, db: AsyncSession | None = Non
         return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": [
             {"name": name, "description": DESCRIPTIONS[name], "inputSchema": _schema(name),
              "annotations": {
-                 "readOnlyHint": name in {"list_workspaces", "list_boards", "list_tasks", "get_task"},
-                 "destructiveHint": name == "delete_task",
+                 "readOnlyHint": name in {"list_workspaces", "list_boards", "list_tasks", "get_task", "list_calendars", "list_events", "get_event"},
+                 "destructiveHint": name in {"delete_task", "delete_event"},
              }}
             for name in TOOL_MODELS]}}
     if method == "tools/call":
@@ -314,11 +462,11 @@ async def mcp_http(request: Request, db: AsyncSession = Depends(get_db)) -> Resp
         return Response(status_code=405, headers={"Allow": "POST"})
     authorization = request.headers.get("authorization", "")
     metadata_url = env["MCP_PUBLIC_URL"].removesuffix("/api/mcp") + "/.well-known/oauth-protected-resource"
-    challenge = f'Bearer resource_metadata="{metadata_url}", scope="boards:read boards:write"' if env["MCP_PUBLIC_URL"] else "Bearer"
+    challenge = f'Bearer resource_metadata="{metadata_url}", scope="boards:read boards:write calendar:read calendar:write"' if env["MCP_PUBLIC_URL"] else "Bearer"
     if not authorization.startswith("Bearer "):
         return JSONResponse({"error": "Unauthorized"}, status_code=401, headers={"WWW-Authenticate": challenge})
     user = await user_for_mcp_token(db, authorization[7:])
-    scope = "boards:read boards:write" if user else ""
+    scope = "boards:read boards:write calendar:read calendar:write" if user else ""
     if user is None and env["MCP_PUBLIC_URL"]:
         principal = await user_for_oauth_access(db, authorization[7:])
         if principal:
@@ -332,8 +480,17 @@ async def mcp_http(request: Request, db: AsyncSession = Depends(get_db)) -> Resp
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
     if isinstance(message, dict) and message.get("method") == "tools/call":
         tool_name = (message.get("params") or {}).get("name") if isinstance(message.get("params"), dict) else None
-        required = "boards:read" if tool_name in {"list_workspaces", "list_boards", "list_tasks", "get_task"} else "boards:write"
-        if required not in scope.split():
+        read_tools = {"list_workspaces", "list_boards", "list_tasks", "get_task", "list_calendars", "list_events", "get_event"}
+        scopes = set(scope.split())
+        if tool_name in {"list_calendars", "list_events", "get_event"}:
+            required = "calendar:read"
+        elif tool_name in {"create_calendar", "create_event", "update_event", "delete_event"}:
+            required = "calendar:write"
+        elif tool_name in read_tools:
+            required = "boards:read"
+        else:
+            required = "boards:write"
+        if required not in scopes:
             return JSONResponse({"error": "insufficient_scope"}, status_code=403,
                                 headers={"WWW-Authenticate": f'Bearer error="insufficient_scope", scope="{required}"'})
     response = await handle_message(message, user, db)

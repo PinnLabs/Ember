@@ -69,7 +69,7 @@ def _valid_redirect(uri: str) -> bool:
 @router.get("/.well-known/oauth-protected-resource/api/mcp")
 async def protected_resource_metadata() -> dict:
     return {"resource": _resource(), "authorization_servers": [_issuer()],
-            "scopes_supported": ["boards:read", "boards:write"]}
+            "scopes_supported": ["boards:read", "boards:write", "calendar:read", "calendar:write"]}
 
 
 @router.get("/.well-known/oauth-authorization-server")
@@ -81,7 +81,7 @@ async def authorization_server_metadata() -> dict:
             "response_types_supported": ["code"], "grant_types_supported": ["authorization_code", "refresh_token"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
-            "scopes_supported": ["boards:read", "boards:write", "offline_access"]}
+            "scopes_supported": ["boards:read", "boards:write", "calendar:read", "calendar:write", "offline_access"]}
 
 
 @router.post("/api/oauth/register", status_code=201)
@@ -106,12 +106,12 @@ async def _authorization_request(db: AsyncSession, params: dict) -> tuple[McpOAu
     redirect_uri = str(params.get("redirect_uri", ""))
     challenge = str(params.get("code_challenge", ""))
     resource = str(params.get("resource", ""))
-    scope = str(params.get("scope", "boards:read boards:write"))
+    scope = str(params.get("scope", "boards:read boards:write calendar:read calendar:write"))
     if (client is None or redirect_uri not in json.loads(client.redirect_uris) or
             params.get("response_type") != "code" or params.get("code_challenge_method") != "S256" or
             not _CHALLENGE.fullmatch(challenge) or resource != _resource() or
-            not set(scope.split()).issubset({"boards:read", "boards:write", "offline_access"}) or
-            not set(scope.split()).intersection({"boards:read", "boards:write"})):
+            not set(scope.split()).issubset({"boards:read", "boards:write", "calendar:read", "calendar:write", "offline_access"}) or
+            not set(scope.split()).intersection({"boards:read", "calendar:read"})):
         raise HTTPException(status_code=400, detail="Invalid OAuth authorization request.")
     return client, redirect_uri, challenge, resource, scope
 

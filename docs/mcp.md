@@ -63,10 +63,10 @@ O processo stdio precisa alcançar o mesmo banco de dados do Ember. A configura�
 
 ## Ferramentas
 
-Comece com `list_workspaces`, depois `list_boards` para descobrir os IDs de workspace, quadro e coluna. Use `list_tasks` para consultar tarefas. `create_task`, `update_task`, `move_task` e `complete_task` alteram os cartões. `add_task_to_board` e `remove_task_from_board` controlam se uma entidade aparece no quadro. `delete_task` apaga a entidade permanentemente.
+Comece com `list_workspaces`, depois `list_boards` e `list_calendars` para descobrir os IDs de workspace, quadro, coluna e calendário. Use `list_tasks` e `list_events` para consultar os dados; `list_events` recebe uma janela `[start, end)` com timestamps que incluem fuso horário. `create_task`, `update_task`, `move_task` e `complete_task` alteram cartões. `create_event` aceita recorrência e convidados. `update_event` altera horário, título ou cor e permite escolher o alcance de uma alteração em série. `delete_event` exclui evento ou ocorrências da série.
 
 `move_task` muda a coluna e a propriedade `status`. `complete_task` grava as propriedades `completed`, `completed_at`, `closed` e `closed_at` usadas pela interface. Tarefas diárias continuam no quadro e podem ser concluídas novamente no dia seguinte. A data de vencimento é armazenada no cartão; a integração opcional com eventos do calendário, feita hoje pela interface web, não é acionada por esta ferramenta.
 
 O endpoint aceita mensagens JSON-RPC do MCP 2025-11-25 em POST e não mantém sessão. Mensagens de notificação recebem HTTP 202; GET recebe HTTP 405.
 
-O endpoint sempre exige OAuth ou um token pessoal. Nunca selecione “sem autenticação” em um cliente.
+O endpoint sempre exige OAuth ou um token pessoal. Nunca selecione “sem autenticação” em um cliente. OAuth usa `boards:read`/`boards:write` para quadros e `calendar:read`/`calendar:write` para calendário.
